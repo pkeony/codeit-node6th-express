@@ -1,34 +1,24 @@
 import express from 'express';
-import tasks from './mock.js';
-
-const PORT = 3000;
+import mongoose from 'mongoose';
+import tasks from './seedData.js';
+import { DATABASE_URL } from './constants.js';
+import Task from './task.js';
+import cors from 'cors';
 const app = express();
+
+app.use(cors());
+
 app.use(express.json());
 
-app.get('/', (req, res) => {
-  res.send('Hello Express');
-});
+await mongoose.connect(DATABASE_URL);
 
-app.post('/tasks', (req, res) => {
-  const data = req.body; //리소스 생성할때 json형식으로 바디에 실어서 보낸다.
-
-  const ids = tasks.map((task) => task.id); // tasks를 순회하면서 task의 id만 ids에 할당한다 [1,2,3,4,5]
-  const nextId = Math.max(...ids) + 1;
-  const now = new Date();
-  const newTask = {
-    ...data,
-    id: nextId,
-    createdAt: now,
-    updatedAt: now,
-    isComplete: false,
-  };
-  tasks.push(newTask);
-
+app.post('/tasks', async (req, res) => {
+  const newTask = await Task.create(req.body);
   res.status(201).send(newTask);
 });
 
 //라우트 : 서버에서 특별한 경로
-app.get('/tasks', (req, res) => {
+app.get('/tasks', async (req, res) => {
   /** 쿼리 파라미터
    *  - sort: 'oldest'인 경우 오래된 태스크 기준, 나머지 경우 새로운 태스크 기준
    *  - count: 태스크 개수
@@ -36,22 +26,18 @@ app.get('/tasks', (req, res) => {
 
   //express sort라는 쿼리파라미터 보내면 자동으로 넣어준다.
   const sort = req.query.sort;
-  const count = Number(req.query.count);
+  const count = Number(req.query.count) || 0; //넘어온게 형변환이 안되서NaN이면 0을 넣어준다
 
-  const compareFn =
-    sort === 'oldest' ? (a, b) => a.createdAt - b.createdAt : (a, b) => b.createdAt - a.createdAt;
-  let newTasks = tasks.sort(compareFn);
-
-  if (count) {
-    newTasks = newTasks.slice(0, count);
+  const sortOption = sort === 'oldest' ? ['createdAt', 'asc'] : ['createdAt', 'desc'];
+  if (count === 0) {
+    return res.json([]);
   }
-  res.send(newTasks);
+  const tasks = await Task.find().limit(count).sort([sortOption]);
+  res.send(tasks);
 });
 
-app.get('/tasks/:id', (req, res) => {
-  const id = Number(req.params.id);
-  const task = tasks.find((task) => task.id === id);
-
+app.get('/tasks/:id', async (req, res) => {
+  const task = await Task.findById(req.params.id);
   if (task) {
     res.send(task);
   } else {
@@ -59,32 +45,27 @@ app.get('/tasks/:id', (req, res) => {
   }
 });
 
-app.patch('/tasks/:id', (req, res) => {
-  const id = Number(req.params.id);
-  const task = tasks.find((task) => task.id === id);
+app.patch('/tasks/:id', async (req, res) => {
+  const task = await Task.findById(req.params.id);
   if (task) {
-    Object.keys(req.body).forEach((key) => {
-      task[key] = req.body[key];
+    const { body } = req;
+    Object.keys(body).forEach((key) => {
+      task[key] = body[key];
     });
-    task.updatedAt = new Date();
+    await task.save();
     res.send(task);
   } else {
-    res.status(404).send({ message: 'Cannot find given id' });
+    res.status(404).send({ message: '해당 id를 찾을 수 없습니다.' });
   }
 });
 
-app.delete('/tasks/:id', (req, res) => {
-  const id = Number(req.params.id);
-  const taskIdx = tasks.findIndex((task) => task.id === id);
-  if (taskIdx !== -1) {
-    const [deletedTask] = tasks.splice(taskIdx, 1);
-    res.send(deletedTask);
+app.delete('/tasks/:id', async (req, res) => {
+  const task = await Task.findByIdAndDelete(req.params.id);
+  if (task) {
+    res.sendStatus(200);
   } else {
-    res.status(404).send({ message: 'Cannot find given id.' });
+    res.status(404).send({ message: '해당 id를 찾을 수 없습니다.' });
   }
 });
 
-app.listen(PORT, (err) => {
-  console.log(`Server Started on ${PORT}!`);
-  console.log(err);
-});
+app.listen(process.env.PORT || 3000, () => console.log('Server Started'));
